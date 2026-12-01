@@ -1,6 +1,6 @@
 import {
   Webhook, Clock, Hand, Bot, GitBranch, Globe, Code2, Mail,
-  MessageSquare, Database, FileText, Sparkles, Filter, Repeat,
+  MessageSquare, Database, FileText, Sparkles, Filter, Repeat, Linkedin,
   Send, ListTree, type LucideIcon,
 } from "lucide-react";
 
@@ -9,7 +9,7 @@ export type NodeKind =
   | "ai.agent" | "ai.completion" | "ai.classify" | "ai.extract"
   | "logic.condition" | "logic.loop" | "logic.filter"
   | "action.http" | "action.email" | "action.slack" | "action.database"
-  | "action.transform" | "action.document" | "action.output";
+  | "action.transform" | "action.document" | "action.linkedin.post" | "action.output";
 
 export type NodeCategory = "Triggers" | "AI" | "Logic" | "Actions";
 
@@ -24,7 +24,7 @@ export type NodeDef = {
   fields: Array<{
     key: string;
     label: string;
-    type: "text" | "textarea" | "select" | "number" | "boolean";
+    type: "text" | "textarea" | "select" | "number" | "boolean" | "date-time";
     options?: string[];
     placeholder?: string;
   }>;
@@ -107,6 +107,16 @@ export const NODE_CATALOG: NodeDef[] = [
   { kind: "action.document", label: "Process Document", description: "Parse PDFs and OCR images.", category: "Actions", icon: FileText, accent: "#0d9488",
     defaultConfig: { source: "input.fileUrl" },
     fields: [{ key: "source", label: "File source", type: "text" }] },
+  { kind: "action.linkedin.post", label: "LinkedIn Post", description: "Send copy and image instructions to your LinkedIn webhook for immediate or scheduled delivery.", category: "Actions", icon: Linkedin, accent: "#0a66c2",
+    defaultConfig: { text: "", caption_prompt: "", image_url: "", image_prompt: "", publish_mode: "now", publish_at: "" },
+    fields: [
+      { key: "text", label: "Post text", type: "textarea", placeholder: "Use text from an earlier step or leave blank to generate it from a prompt." },
+      { key: "caption_prompt", label: "Caption prompt", type: "textarea", placeholder: "Describe the professional post to generate." },
+      { key: "image_url", label: "Image URL", type: "text", placeholder: "https://… or {{step.image_url}}" },
+      { key: "image_prompt", label: "Image prompt", type: "textarea", placeholder: "Describe an image for your webhook to create." },
+      { key: "publish_mode", label: "Delivery", type: "select", options: ["now", "scheduled"] },
+      { key: "publish_at", label: "Scheduled time", type: "date-time" },
+    ] },
   { kind: "action.output", label: "Output", description: "Return result to caller.", category: "Actions", icon: Send, accent: "#475569",
     defaultConfig: {},
     fields: [] },

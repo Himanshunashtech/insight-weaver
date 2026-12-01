@@ -1,12 +1,24 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useWorkspaces } from "@/hooks/use-workspaces";
 import { useAuth } from "@/hooks/use-auth";
 import { Plug, Check, Plus } from "lucide-react";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/_authenticated/app/integrations")({
+  head: () => ({
+    meta: [
+      { title: "Integrations — Sola" },
+      { name: "description", content: "Connect workspace services and configure LinkedIn publishing for Sola workflows." },
+      { property: "og:title", content: "Integrations — Sola" },
+      { property: "og:description", content: "Connect workspace services and configure LinkedIn publishing for Sola workflows." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
   component: IntegrationsPage,
 });
 
@@ -18,6 +30,7 @@ const CATALOG = [
   { kind: "stripe", name: "Stripe", desc: "Payments and customers" },
   { kind: "hubspot", name: "HubSpot", desc: "CRM contacts and deals" },
   { kind: "github", name: "GitHub", desc: "Issues, PRs, automations" },
+  { kind: "linkedin", name: "LinkedIn", desc: "Publish posts through a workspace webhook" },
   { kind: "openai", name: "OpenAI", desc: "Direct OpenAI API access" },
   { kind: "anthropic", name: "Anthropic Claude", desc: "Connect Claude models" },
   { kind: "postgres", name: "Postgres", desc: "Direct SQL connection" },
@@ -84,15 +97,73 @@ function IntegrationsPage() {
                     {inst.enabled ? "Disable" : "Enable"}
                   </button>
                 ) : (
-                  <button onClick={() => install.mutate(c.kind)} className="text-xs inline-flex items-center gap-1 rounded-md bg-foreground text-background px-3 py-1.5">
-                    <Plus className="h-3 w-3" /> Connect
+                    <button onClick={() => install.mutate(c.kind)} className="text-xs inline-flex items-center gap-1 rounded-md bg-foreground text-background px-3 py-1.5">
+                    <Plus className="h-3 w-3" /> {c.kind === "linkedin" ? "Add webhook" : "Connect"}
                   </button>
                 )}
               </div>
+              {c.kind === "linkedin" && inst && <LinkedInWebhookSetup integration={inst} />}
             </div>
           );
         })}
       </div>
+    </div>
+  );
+}
+
+function readWebhookUrl(config: unknown): string {
+  if (!config || typeof config !== "object" || Array.isArray(config)) return "";
+  const value = (config as Record<string, unknown>)["webhook_url"];
+  return typeof value === "string" ? value : "";
+}
+
+function LinkedInWebhookSetup({ integration }: { integration: { id: string; config: unknown } }) {
+  const qc = useQueryClient();
+  const savedUrl = readWebhookUrl(integration.config);
+  const [url, setUrl] = useState(savedUrl);
+
+  useEffect(() => setUrl(savedUrl), [integration.id, savedUrl]);
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const cleanUrl = url.trim();
+      if (cleanUrl) {
+        let parsed: URL;
+        try { parsed = new URL(cleanUrl); } catch { throw new Error("Enter a valid HTTPS webhook URL."); }
+        if (parsed.protocol !== "https:") throw new Error("The publishing webhook must use HTTPS.");
+      }
+      const config = integration.config && typeof integration.config === "object" && !Array.isArray(integration.config)
+        ? integration.config as Record<string, unknown>
+        : {};
+      const { error } = await supabase.from("integrations").update({
+        config: { ...config, webhook_url: cleanUrl } as never,
+      }).eq("id", integration.id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["integrations"] });
+      toast.success("LinkedIn webhook saved");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  return (
+    <div className="mt-4 border-t border-border pt-3 space-y-2">
+      <label className="text-xs font-medium" htmlFor={`linkedin-webhook-${integration.id}`}>Publishing webhook</label>
+      <input
+        id={`linkedin-webhook-${integration.id}`}
+        type="url"
+        value={url}
+        onChange={(event) => setUrl(event.target.value)}
+        placeholder="https://…"
+        className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs"
+      />
+      <p className="text-[11px] leading-relaxed text-muted-foreground">
+        The endpoint receives post text, an image URL or image prompt, and the requested publish time. It must handle LinkedIn access and scheduled delivery.
+      </p>
+      <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate()}>
+        {save.isPending ? "Saving…" : "Save webhook"}
+      </Button>
     </div>
   );
 }

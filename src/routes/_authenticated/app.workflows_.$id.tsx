@@ -18,6 +18,16 @@ import { WorkflowTriggerPanel } from "@/components/workflow/WorkflowTriggerPanel
 import { runWorkflow } from "@/lib/ai-workflow.functions";
 
 export const Route = createFileRoute("/_authenticated/app/workflows_/$id")({
+  head: () => ({
+    meta: [
+      { title: "Workflow editor — Sola" },
+      { name: "description", content: "Edit workflow steps, configure triggers, and publish LinkedIn content through your workspace webhook." },
+      { property: "og:title", content: "Workflow editor — Sola" },
+      { property: "og:description", content: "Edit workflow steps, configure triggers, and publish LinkedIn content through your workspace webhook." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
   component: WorkflowEditor,
 });
 

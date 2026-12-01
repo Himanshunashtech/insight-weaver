@@ -12,7 +12,7 @@ const KINDS = [
   "ai.agent","ai.completion","ai.classify","ai.extract",
   "logic.condition","logic.loop","logic.filter",
   "action.http","action.email","action.slack","action.database",
-  "action.transform","action.document","action.output",
+  "action.transform","action.document","action.linkedin.post","action.output",
 ] as const;
 
 const GATEWAY = "https://ai.gateway.lovable.dev/v1/chat/completions";
@@ -26,6 +26,22 @@ function interpolate(tpl: string, ctx: Record<string, any>): string {
     for (const p of parts) v = v == null ? v : v[p];
     return v == null ? "" : typeof v === "string" ? v : JSON.stringify(v);
   });
+}
+
+function requirePublicHttpsUrl(value: string, label: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`${label} must be a valid HTTPS address.`);
+  }
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const isNumericAddress = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) || host.includes(":");
+  const isLocalHost = host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".test");
+  if (url.protocol !== "https:" || !host || url.username || url.password || isNumericAddress || isLocalHost) {
+    throw new Error(`${label} must use a public HTTPS domain.`);
+  }
+  return url.toString();
 }
 
 function safeEval(expr: string, ctx: Record<string, any>): any {
@@ -394,6 +410,90 @@ async function executeNode(
       });
       if (!r.ok) throw new Error(`Slack ${r.status}`);
       return { posted: true, channel: cfg.channel };
+    }
+    case "action.linkedin.post": {
+      const { data: integration, error: integrationError } = await supabase
+        .from("integrations")
+        .select("enabled, config")
+        .eq("workspace_id", workspaceId)
+        .eq("kind", "linkedin")
+        .order("updated_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (integrationError) throw new Error(integrationError.message);
+      if (!integration?.enabled) throw new Error("Add and enable the LinkedIn webhook in Integrations first.");
+
+      const integrationConfig = integration.config && typeof integration.config === "object" && !Array.isArray(integration.config)
+        ? integration.config as Record<string, unknown>
+        : {};
+      const webhookValue = integrationConfig["webhook_url"];
+      if (typeof webhookValue !== "string" || !webhookValue.trim()) {
+        throw new Error("Add the LinkedIn publishing webhook in Integrations first.");
+      }
+      const webhookUrl = requirePublicHttpsUrl(webhookValue.trim(), "LinkedIn webhook");
+
+      let text = interpolate(String(cfg.text ?? ""), ctx).trim();
+      const captionPrompt = interpolate(String(cfg.caption_prompt ?? ""), ctx).trim();
+      if (!text && captionPrompt) {
+        const generated = await callAI({
+          model: String(cfg.model || "google/gemini-3-flash-preview"),
+          system: "Write a clear, professional LinkedIn post. Return only the post text, without quotation marks or commentary.",
+          user: `${captionPrompt}\n\nWorkflow context: ${JSON.stringify(ctx).slice(0, 1200)}`,
+        });
+        text = String(generated.choices?.[0]?.message?.content ?? "").trim();
+      }
+      if (!text) throw new Error("Add post text or a caption prompt.");
+      if (text.length > 3000) throw new Error("LinkedIn post text must be 3,000 characters or fewer.");
+
+      const imageUrlValue = interpolate(String(cfg.image_url ?? ""), ctx).trim();
+      const imageUrl = imageUrlValue ? requirePublicHttpsUrl(imageUrlValue, "Image URL") : null;
+      const imagePrompt = interpolate(String(cfg.image_prompt ?? ""), ctx).trim();
+      if (imagePrompt.length > 1500) throw new Error("Image prompt must be 1,500 characters or fewer.");
+
+      const publishMode = cfg.publish_mode === "scheduled" ? "scheduled" : "now";
+      let publishAt: string | null = null;
+      if (publishMode === "scheduled") {
+        const configuredTime = interpolate(String(cfg.publish_at ?? ""), ctx).trim();
+        const timestamp = Date.parse(configuredTime);
+        if (!configuredTime || !Number.isFinite(timestamp)) throw new Error("Choose a valid scheduled publish time.");
+        if (timestamp <= Date.now()) throw new Error("Scheduled publish time must be in the future.");
+        publishAt = new Date(timestamp).toISOString();
+      }
+
+      const response = await fetch(webhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/plain" },
+        body: JSON.stringify({
+          event: "linkedin.post",
+          platform: "linkedin",
+          text,
+          image_url: imageUrl,
+          image_prompt: imagePrompt || null,
+          publish_mode: publishMode,
+          publish_at: publishAt,
+        }),
+        signal: AbortSignal.timeout(20000),
+      });
+      const responseText = (await response.text()).slice(0, 2000);
+      let webhookResult: unknown = responseText;
+      try { webhookResult = responseText ? JSON.parse(responseText) : null; } catch { /* preserve plain-text acknowledgements */ }
+      if (!response.ok) {
+        throw new Error(`LinkedIn webhook returned HTTP ${response.status}: ${responseText.slice(0, 500)}`);
+      }
+      if (webhookResult && typeof webhookResult === "object") {
+        const resultRecord = webhookResult as Record<string, unknown>;
+        if (resultRecord["ok"] === false || resultRecord["accepted"] === false || resultRecord["error"]) {
+          throw new Error(`LinkedIn webhook rejected the post: ${String(resultRecord["error"] ?? "not accepted").slice(0, 500)}`);
+        }
+      }
+      return {
+        accepted: true,
+        publish_mode: publishMode,
+        publish_at: publishAt,
+        text,
+        image_url: imageUrl,
+        webhook_response: webhookResult,
+      };
     }
     case "action.email": {
       // Queue an email — actual delivery requires Resend integration

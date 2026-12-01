@@ -8,6 +8,13 @@ type Props = {
   onDelete: () => void;
 };
 
+function toLocalDateTimeValue(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function NodeInspector({ selected, onChange, onDelete }: Props) {
   if (!selected) {
     return (
@@ -37,6 +44,7 @@ export function NodeInspector({ selected, onChange, onDelete }: Props) {
       <div className="p-4 space-y-3">
         {(def?.fields ?? []).map((f) => {
           const val = (cfg as any)[f.key] ?? "";
+          const displayVal = f.type === "date-time" ? toLocalDateTimeValue(String(val)) : String(val);
           if (f.type === "textarea") return (
             <div key={f.key}>
               <label className="text-[11px] font-medium">{f.label}</label>
@@ -61,11 +69,23 @@ export function NodeInspector({ selected, onChange, onDelete }: Props) {
               </select>
             </div>
           );
+          if (f.type === "date-time") return (
+            <div key={f.key}>
+              <label className="text-[11px] font-medium">{f.label}</label>
+              <input
+                type="datetime-local"
+                value={displayVal}
+                onChange={(e) => setCfg(f.key, e.target.value ? new Date(e.target.value).toISOString() : "")}
+                className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
+              />
+              <p className="mt-1 text-[10px] text-muted-foreground">Uses your local time; your webhook receives the time in UTC.</p>
+            </div>
+          );
           return (
             <div key={f.key}>
               <label className="text-[11px] font-medium">{f.label}</label>
               <input
-                value={String(val)}
+                value={displayVal}
                 placeholder={f.placeholder}
                 onChange={(e) => setCfg(f.key, e.target.value)}
                 className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
