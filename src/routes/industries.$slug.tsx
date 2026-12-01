@@ -100,7 +100,7 @@ export const Route = createFileRoute("/industries/$slug")({
     <MarketingShell>
       <div className="container-x mx-auto max-w-7xl py-32 text-center">
         <h1 className="text-3xl font-semibold">Something went wrong</h1>
-        <p className="mt-4 text-muted-foreground">{error.message}</p>
+        <p className="mt-4 text-muted-foreground">{error instanceof Error ? error.message : "An unexpected error occurred."}</p>
       </div>
     </MarketingShell>
   ),
